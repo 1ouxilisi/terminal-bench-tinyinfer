@@ -1,0 +1,5 @@
+{"id": "1", "text": "good product, works well!", "expected_label": "positive"}
+{"id": "2", "text": "bad quality and late delivery.", "expected_label": "negative"}
+{"id": "3", "text": "not bad, actually pretty good.", "expected_label": "positive"}
+{"id": "4", "text": "waste of money.", "expected_label": "negative"}
+{"id": "5", "text": "it is okay.", "expected_label": "positive"}

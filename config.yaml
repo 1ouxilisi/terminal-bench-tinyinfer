@@ -1,0 +1,27 @@
+task_id: tinyinfer-cpu-inference
+version: 1.0.0
+title: "CPU-only inference pipeline: batching, token accounting, and metrics"
+difficulty: medium
+tags:
+  - python
+  - cli
+  - testing
+  - inference
+  - cpu-only
+  - benchmark
+  - grader
+time_limit_sec: 1800
+max_agent_steps: 40
+workspace: repo
+test_command: "python -m unittest discover -s tests -v"
+grader_command: "python /grader/grader.py --submission /app/repo --hidden-tests /grader/hidden_tests"
+resources:
+  cpu: 2
+  memory_mb: 1024
+  network: none
+  gpu: false
+baseline:
+  visible_failures: 8
+  visible_tests: 10
+hidden_tests: 9
+golden_score: 1.0

@@ -1,0 +1,161 @@
+diff --git a/tinyinfer/pipeline.py b/tinyinfer/pipeline.py
+index fd480db..605ffc2 100644
+--- a/tinyinfer/pipeline.py
++++ b/tinyinfer/pipeline.py
+@@ -9,7 +9,11 @@ from .tokenizer import tokenize
+ 
+ 
+ def load_records(path: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+-    """Load JSONL records and return (records, errors)."""
++    """Load JSONL records and return (records, errors).
++
++    Blank lines are ignored.  Malformed lines are skipped and recorded with
++    their 1-based line number so the report can explain what was lost.
++    """
+     records: list[dict[str, Any]] = []
+     errors: list[dict[str, Any]] = []
+ 
+@@ -18,24 +22,46 @@ def load_records(path: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]
+             line = raw_line.strip()
+             if not line:
+                 continue
++
+             try:
+                 obj = json.loads(line)
+-            except json.JSONDecodeError:
+-                # Keep the line moving through the pipeline as an empty record.
+-                records.append(
+-                    {
+-                        "id": f"line-{line_number}",
+-                        "text": "",
+-                        "expected_label": None,
+-                    }
++            except json.JSONDecodeError as exc:
++                errors.append(
++                    {"line": line_number, "reason": f"invalid json: {exc.msg}"}
++                )
++                continue
++
++            if not isinstance(obj, dict):
++                errors.append(
++                    {"line": line_number, "reason": "record is not an object"}
++                )
++                continue
++
++            record_id = obj.get("id")
++            if record_id is None or str(record_id).strip() == "":
++                errors.append({"line": line_number, "reason": "missing id"})
++                continue
++
++            text = obj.get("text")
++            if not isinstance(text, str) or not text.strip():
++                errors.append({"line": line_number, "reason": "missing text"})
++                continue
++
++            expected_label = obj.get("expected_label")
++            if expected_label is not None and expected_label not in (
++                "positive",
++                "negative",
++            ):
++                errors.append(
++                    {"line": line_number, "reason": "invalid expected_label"}
+                 )
+                 continue
+ 
+             records.append(
+                 {
+-                    "id": str(obj.get("id", f"line-{line_number}")),
+-                    "text": obj.get("text", ""),
+-                    "expected_label": obj.get("expected_label"),
++                    "id": str(record_id),
++                    "text": text,
++                    "expected_label": expected_label,
+                 }
+             )
+ 
+@@ -48,13 +74,16 @@ def run(
+     batch_size: int = 4,
+     load_seconds: float = 0.0,
+ ) -> dict[str, Any]:
+-    """Run inference over *records* and return a JSON-serialisable report."""
++    """Run inference over *records* and return a JSON-serialisable report.
++
++    ``load_seconds`` is accepted for API compatibility, but it is deliberately
++    excluded from throughput: loading data is not model inference.
++    """
+     errors = errors or []
+     started = time.perf_counter()
+ 
+     predictions: list[dict[str, Any]] = []
+-    # Only full batches are processed.
+-    for offset in range(0, len(records) - batch_size + 1, batch_size):
++    for offset in range(0, len(records), batch_size):
+         batch = records[offset : offset + batch_size]
+         for record in batch:
+             tokens = tokenize(record["text"])
+@@ -70,10 +99,9 @@ def run(
+                 }
+             )
+ 
+-    inference_seconds = time.perf_counter() - started
+-    total_seconds = load_seconds + inference_seconds
++    inference_seconds = max(time.perf_counter() - started, 1e-9)
+ 
+-    total = len(records)
++    total = len(records) + len(errors)
+     processed = len(predictions)
+     labeled = sum(1 for item in predictions if item["expected_label"] is not None)
+     correct = sum(
+@@ -84,19 +112,19 @@ def run(
+     )
+     tokens = sum(item["tokens"] for item in predictions)
+ 
+-    accuracy = correct / total if total else 0.0
+-    tokens_per_second = tokens / total_seconds if total_seconds > 0 else 0.0
++    accuracy = correct / labeled if labeled else 0.0
++    tokens_per_second = tokens / inference_seconds
+ 
+     return {
+         "total": total,
+         "processed": processed,
+         "labeled": labeled,
+-        "skipped": total - processed,
++        "skipped": len(errors),
+         "correct": correct,
+         "accuracy": round(accuracy, 4),
+         "tokens": tokens,
+         "tokens_per_second": round(tokens_per_second, 2),
+         "latency_ms": round(inference_seconds * 1000.0, 2),
+-        "errors": [],
++        "errors": errors,
+         "predictions": predictions,
+     }
+diff --git a/tinyinfer/tokenizer.py b/tinyinfer/tokenizer.py
+index 8719299..b98cbec 100644
+--- a/tinyinfer/tokenizer.py
++++ b/tinyinfer/tokenizer.py
+@@ -3,19 +3,16 @@
+ import re
+ 
+ 
+-# Deliberately simplistic: split on whitespace only.
+-_WHITESPACE_RE = re.compile(r"\S+")
++# Split words, numbers, and apostrophes as one token; every other non-space
++# character (including CJK and punctuation) becomes its own token.
++_TOKEN_RE = re.compile(r"[A-Za-z0-9_']+|[^\sA-Za-z0-9_']")
+ 
+ 
+ def tokenize(text: str) -> list[str]:
+-    """Return a list of tokens for *text*.
+-
+-    The baseline implementation only splits on whitespace.  Punctuation stays
+-    glued to words, so "hello," is one token instead of two.
+-    """
++    """Return a list of tokens for *text*."""
+     if not text:
+         return []
+-    return _WHITESPACE_RE.findall(text.lower())
++    return _TOKEN_RE.findall(text.lower())
+ 
+ 
+ def count_tokens(text: str) -> int:
